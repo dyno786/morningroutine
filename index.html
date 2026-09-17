@@ -1964,7 +1964,7 @@ const SUBJECTS={
 };
 /* Built in, so any new phone or tablet works straight away.
    Change these two lines if the sheet or the secret word ever changes. */
-const SHEET_URL="https://script.google.com/macros/s/AKfycbxMr2d9jEesGfZfl0d2mMVGim6scLa2xz7GLLd184Sm4YevLNAgmKnJpx0KZd5Y3F4/exec";
+const SHEET_URL="https://script.google.com/macros/s/AKfycbzGhM-bARmORBxyMmY_pY3U1IfHi1gYaq2N-rlWwBlGJq28FjlhzjimiyTvkuwRxQ/exec";
 const SHEET_KEY="morning2026";
 
 const DEFAULTS={pin:"1234",mins:10,best:{maths:{},english:{}},sessions:[],errors:[],sheetUrl:SHEET_URL,sheetKey:SHEET_KEY,queue:[],remix:"shuffle",resume:null,reward:{money:2.5,mins:15,mode:"newday",payouts:[],goal:25,goalName:'a new game'}};
@@ -2024,7 +2024,8 @@ async function load(){
     const r=await STORE.get("drill-data");
     if(r&&r.value) DB=Object.assign(JSON.parse(JSON.stringify(DEFAULTS)),JSON.parse(r.value));
   }catch(e){}
-  if(!DB.sheetUrl) DB.sheetUrl=SHEET_URL;          // devices set up before this was built in
+  // move any device off an old or blank endpoint onto the built-in one
+  if(!DB.sheetUrl || DB.sheetUrl.indexOf("AKfycbxMr2d9jEes")>-1) DB.sheetUrl=SHEET_URL;
   if(!DB.sheetKey) DB.sheetKey=SHEET_KEY;
 }
 async function save(stamp){
