@@ -1962,7 +1962,12 @@ const SUBJECTS={
   maths:  {key:"maths",  name:"Maths",   cls:"m", days:MATHS,   accent:"#0E9AA7", soft:"#E2F4F6", numeric:true},
   english:{key:"english",name:"English", cls:"e", days:ENGLISH, accent:"#7B5CD6", soft:"#EFEAFC", numeric:false}
 };
-const DEFAULTS={pin:"1234",mins:10,best:{maths:{},english:{}},sessions:[],errors:[],sheetUrl:"",sheetKey:"",queue:[],remix:"shuffle",resume:null,reward:{money:2.5,mins:15,mode:"newday",payouts:[],goal:25,goalName:'a new game'}};
+/* Built in, so any new phone or tablet works straight away.
+   Change these two lines if the sheet or the secret word ever changes. */
+const SHEET_URL="https://script.google.com/macros/s/AKfycbxMr2d9jEesGfZfl0d2mMVGim6scLa2xz7GLLd184Sm4YevLNAgmKnJpx0KZd5Y3F4/exec";
+const SHEET_KEY="morning2026";
+
+const DEFAULTS={pin:"1234",mins:10,best:{maths:{},english:{}},sessions:[],errors:[],sheetUrl:SHEET_URL,sheetKey:SHEET_KEY,queue:[],remix:"shuffle",resume:null,reward:{money:2.5,mins:15,mode:"newday",payouts:[],goal:25,goalName:'a new game'}};
 let DB=JSON.parse(JSON.stringify(DEFAULTS));
 let SUB="maths", VIEW="days";
 
@@ -2019,6 +2024,8 @@ async function load(){
     const r=await STORE.get("drill-data");
     if(r&&r.value) DB=Object.assign(JSON.parse(JSON.stringify(DEFAULTS)),JSON.parse(r.value));
   }catch(e){}
+  if(!DB.sheetUrl) DB.sheetUrl=SHEET_URL;          // devices set up before this was built in
+  if(!DB.sheetKey) DB.sheetKey=SHEET_KEY;
 }
 async function save(stamp){
   try{
@@ -2813,7 +2820,8 @@ function parentArea(){
     <div class="hr"></div>
     <h3>Across his devices</h3>
     <p class="sub">His progress is saved into the sheet, so a phone, tablet and laptop all show the same thing. The most recently used device wins.</p>
-    <p class="sub">${DB.sheetUrl?`Last saved ${DB.updated?new Date(DB.updated).toLocaleString("en-GB"):"—"}`:"Connect the Google Sheet below first."}</p>
+    <p class="sub">${DB.sheetUrl===SHEET_URL?"Connected automatically — nothing to set up on a new device. ":""}${
+      DB.updated?`Last saved ${new Date(DB.updated).toLocaleString("en-GB")}`:"Not saved yet."}</p>
     <div class="actions">
       <button class="btn sm" id="syncDown">Get the latest from the sheet</button>
       <button class="btn ghost sm" id="syncUp">Save this device to the sheet</button>
@@ -2835,7 +2843,7 @@ function parentArea(){
 
     <div class="hr"></div>
     <h3>Google Sheet — automatic log</h3>
-    <p class="sub">Paste the web app URL from your sheet's script. Every question posts the moment he answers it, so nothing is lost if he stops halfway.</p>
+    <p class="sub">Already connected — every question posts the moment he answers it. You only need to touch this if the sheet or the script changes.</p>
     <input type="text" id="shUrl" placeholder="https://script.google.com/macros/s/.../exec"
       style="font-family:Lexend;font-size:.9rem;text-align:left;margin-bottom:8px" value="${DB.sheetUrl||""}">
     <input type="text" id="shKey" placeholder="secret word (must match the script)"
