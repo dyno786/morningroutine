@@ -2025,7 +2025,7 @@ async function load(){
     if(r&&r.value) DB=Object.assign(JSON.parse(JSON.stringify(DEFAULTS)),JSON.parse(r.value));
   }catch(e){}
   // move any device off an old or blank endpoint onto the built-in one
-  if(!DB.sheetUrl || DB.sheetUrl.indexOf("AKfycbxMr2d9jEes")>-1) DB.sheetUrl=SHEET_URL;
+  if(!DB.sheetUrl || DB.sheetUrl!==SHEET_URL) DB.sheetUrl=SHEET_URL;   // always use the built-in one
   if(!DB.sheetKey) DB.sheetKey=SHEET_KEY;
 }
 async function save(stamp){
