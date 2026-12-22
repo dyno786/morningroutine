@@ -1976,6 +1976,9 @@ let SUB="maths", VIEW="days";
 
 /* run state */
 let S=null, qi=0, sel=[], answered=false, tries=0, picks=[], got=0, tBase=0;
+/* One guess per question. Anything he gets wrong is parked here and asked
+   again at the end of the session, after the score is already settled. */
+let RETRY=[], inRetry=false, retryAt=0;
 let t0=null, tick=null, qt0=null, unlocked=false;
 
 const el=id=>document.getElementById(id);
@@ -2395,7 +2398,7 @@ function home(){
   if(VIEW==="progress"){
     el("home").innerHTML=(DB.resume?`<div class="card resume"><div class="rlab">PAUSED</div>
         <h2 style="color:var(--ink);font-family:Fredoka">${SUBJECTS[DB.resume.sub].name} Day ${DB.resume.dayN}</h2>
-        <p class="sub" style="margin-top:2px">question ${DB.resume.qi+1} of ${DB.resume.qs.length}</p>
+        <p class="sub" style="margin-top:2px">${DB.resume.inRetry?"second look at the ones he missed":`question ${DB.resume.qi+1} of ${DB.resume.qs.length}`}</p>
         <div class="actions"><button class="btn" id="rGo2">Carry on</button></div></div>`:"")
       +`<div class="card"><h1>Morning practice</h1>${tabs}</div>`+progressView();
     if(el("rGo2")) el("rGo2").onclick=resumeRun;
@@ -2426,7 +2429,7 @@ function home(){
   const resumeCard = R ? `<div class="card resume">
       <div class="rlab">PAUSED</div>
       <h2 style="color:var(--ink);font-family:Fredoka">${SUBJECTS[R.sub].name} Day ${R.dayN}</h2>
-      <p class="sub" style="margin-top:2px">${esc(R.dayTitle)} · question ${R.qi+1} of ${R.qs.length} · ${Math.floor(R.secs/60)}m ${R.secs%60}s so far</p>
+      <p class="sub" style="margin-top:2px">${esc(R.dayTitle)} · ${R.inRetry?"second look at the ones he missed":`question ${R.qi+1} of ${R.qs.length}`} · ${Math.floor(R.secs/60)}m ${R.secs%60}s so far</p>
       <div class="actions">
         <button class="btn" id="rGo">Carry on</button>
         <button class="btn ghost sm" id="rEnd">Finish here</button>
@@ -2518,7 +2521,8 @@ function brief(n){
 
 /* ------------------------------- QUIZ -------------------------------- */
 function begin(){
-  qi=0;got=0;tBase=0;t0=Date.now(); S.sid=Date.now().toString(36)+Math.random().toString(36).slice(2,6);
+  qi=0;got=0;tBase=0;t0=Date.now(); RETRY=[];inRetry=false;retryAt=0;
+  S.sid=Date.now().toString(36)+Math.random().toString(36).slice(2,6);
   clearInterval(tick); tick=setInterval(clock,1000);
   render();show("quiz");
 }
@@ -2532,7 +2536,9 @@ function clock(){
 async function saveResume(){
   if(!S||!S.d||!S.d.qs) return;
   DB.resume={sub:S.sub,i:S.i,dayN:S.d.n,dayTitle:S.d.t,qs:S.d.qs,
-             qi:qi,got:got,secs:elapsed(),sid:S.sid,at:Date.now()};
+             qi:qi,got:got,secs:elapsed(),sid:S.sid,at:Date.now(),
+             retry:RETRY.slice(),inRetry:inRetry,retryAt:retryAt,
+             done:inRetry?S.d.qs.length:qi};
   await save();
 }
 async function clearResume(){ DB.resume=null; await save(); }
@@ -2543,17 +2549,19 @@ function resumeRun(){
   const base=SUBJECTS[r.sub].days[r.i];
   S={sub:r.sub,i:r.i,d:Object.assign({},base,{qs:r.qs}),base:base,sid:r.sid};
   qi=r.qi; got=r.got; tBase=r.secs||0; t0=Date.now();
+  RETRY=(r.retry||[]).slice(); inRetry=!!r.inRetry; retryAt=r.retryAt||0;
   clearInterval(tick); tick=setInterval(clock,1000);
   render(); show("quiz");
 }
 
 async function abandonRun(){
   const r=DB.resume; if(!r) return;
-  if(r.qi>0){
-    DB.sessions.push({sid:r.sid,sub:r.sub,day:r.dayN,dayTitle:r.dayTitle,score:r.got,total:r.qi,
+  const seen = (r.done!=null?r.done:r.qi);          // in the second look the whole paper was answered
+  if(seen>0){
+    DB.sessions.push({sid:r.sid,sub:r.sub,day:r.dayN,dayTitle:r.dayTitle,score:r.got,total:seen,
                       secs:r.secs,date:today(),stamp:Date.now(),partial:true});
     await enqueue(["Stopped early",today(),SUBJECTS[r.sub].name,r.dayN,strip(r.dayTitle),
-                   r.got,r.qi,r.secs,"","","","","","","",uid()]);
+                   r.got,seen,r.secs,"","","","","","","",uid()]);
   }
   await clearResume();
   home();
@@ -2564,12 +2572,13 @@ function render(){
   const numeric=SUBJECTS[S.sub].numeric;
   el("quiz").innerHTML=`<div class="card">
     <div class="bar-row">
-      <div class="track"><i style="width:${qi/S.d.qs.length*100}%"></i></div>
-      <div class="count">${qi+1}/${S.d.qs.length}</div>
+      <div class="track"><i style="width:${(inRetry?retryAt/RETRY.length:qi/S.d.qs.length)*100}%"></i></div>
+      <div class="count">${inRetry?`again ${retryAt+1}/${RETRY.length}`:`${qi+1}/${S.d.qs.length}`}</div>
       <div class="timer" id="cl">${mmss(DB.mins*60)}</div>
     </div>
+    ${inRetry?`<div class="msg no" style="margin-bottom:14px"><b>Second look</b>You got this one wrong earlier. Your score is already settled — this is just to check it stuck.</div>`:""}
     <p class="ask">${q.a}</p>
-    <p class="instr">${q.multi?"Tick <b>two</b> boxes.":"Tick <b>one</b> box."}</p>
+    <p class="instr">${q.multi?"Tick <b>two</b> boxes.":"Tick <b>one</b> box."} You get <b>one</b> go.</p>
     ${q.s?`<div class="stem ${numeric?"m":""}">${q.s}</div>`:""}
     <div class="opts" id="opts">${q.o.map((o,n)=>
       `<button class="opt" data-n="${n}"><span class="box"></span><span class="v ${numeric?"num":""}">${o}</span></button>`).join("")}</div>
@@ -2599,33 +2608,55 @@ function pick(n){
 }
 function submit(){
   const q=S.d.qs[qi];
-  if(answered){ qi++; if(qi>=S.d.qs.length) finish(); else render(); return; }
+
+  /* ---- already answered: move along ---- */
+  if(answered){
+    if(!inRetry){
+      qi++;
+      if(qi<S.d.qs.length){ render(); return; }
+      if(RETRY.length){ inRetry=true; retryAt=0; qi=RETRY[0]; render(); return; }
+      finish(); return;
+    }
+    retryAt++;
+    if(retryAt<RETRY.length){ qi=RETRY[retryAt]; render(); return; }
+    finish(); return;
+  }
+
+  /* ---- one guess, and that is the question over ---- */
   const want=q.multi?[...q.c].sort().join():String(q.c);
   const have=q.multi?[...sel].sort().join():String(sel[0]);
   const chosen=sel.map(n=>q.o[n]).join(" + ");
+  const right=want===have;
+  const correct=q.multi?q.c.slice():[q.c];
 
-  if(want===have){
-    answered=true;
-    if(tries===0) got++;                       // right first go, help or no help
-    if(tries>0 || hUsed) logError(q,picks,tries);
-    [...el("opts").children].forEach(b=>{b.disabled=true;if(sel.includes(+b.dataset.n))b.classList.add("right")});
-    el("msg").innerHTML=`<div class="msg yes"><b>${tries===0?"Correct — first go":"Correct now"}</b>
+  answered=true;
+  [...el("opts").children].forEach(b=>{
+    const n=+b.dataset.n; b.disabled=true;
+    if(correct.includes(n)){ b.classList.add("right"); b.querySelector(".box").textContent="✓"; }
+    else if(sel.includes(n)){ b.classList.add("wrong"); b.querySelector(".box").textContent="✕"; }
+  });
+  el("helpSlot").innerHTML="";
+
+  if(right){
+    if(!inRetry) got++;
+    el("msg").innerHTML=`<div class="msg yes"><b>${inRetry?"Right this time":"Correct — first go"}</b>
       <div class="work">${q.w}</div></div>`;
-    el("helpSlot").innerHTML="";
-    enqueue(questionRow(q, tries===0, Math.round((Date.now()-qt0)/1000)));
-    el("primary").textContent = qi===S.d.qs.length-1?"Finish":"Next question";
-    el("primary").disabled=false;
-  } else {
-    tries++; picks.push(chosen);
-    [...el("opts").children].forEach(b=>{if(sel.includes(+b.dataset.n)){b.classList.add("wrong");b.querySelector(".box").textContent="✕"}});
-    el("msg").innerHTML=`<div class="msg no"><b>Not that one — have another go</b>${q.h}</div>`;
-    if(tries>=2 && scaffoldFor(S.sub,S.d.n,qi)) setTimeout(offerHelp,900);
-    setTimeout(()=>{
-      sel=[];
-      [...el("opts").children].forEach(b=>{b.classList.remove("wrong","sel");b.querySelector(".box").textContent=""});
-      el("primary").disabled=true;
-    },1500);
+    if(!inRetry && hUsed) logError(q,picks,0);
+  }else{
+    tries=1; picks.push(chosen);
+    el("msg").innerHTML=`<div class="msg no"><b>No${inRetry?"":" — one guess only"}</b>
+      <div class="work">${q.w}</div>
+      ${inRetry?"":`<p style="margin:10px 0 0;font-size:.92rem">That one comes back at the end of the session.</p>`}</div>`;
+    if(!inRetry){ logError(q,picks,1); RETRY.push(qi); }
+    if(scaffoldFor(S.sub,S.d.n,qi)) drawHelpButton(true);
   }
+
+  if(!inRetry) enqueue(questionRow(q, right, Math.round((Date.now()-qt0)/1000)));
+
+  el("primary").textContent =
+    inRetry ? (retryAt===RETRY.length-1 ? "Finish" : "Next question")
+            : (qi===S.d.qs.length-1 ? (RETRY.length?"Second look":"Finish") : "Next question");
+  el("primary").disabled=false;
 }
 function logError(q,picks,tries){
   DB.errors.push({
@@ -3199,17 +3230,33 @@ document.querySelectorAll("#topNav button").forEach(b=>b.onclick=async()=>{
   else { VIEW=(g==="prog")?"progress":"days"; home(); }
 });
 window.addEventListener("online",()=>flushQueue());
+/* Is he mid-morning on this device? Then nothing may redraw underneath him. */
+function working(){
+  return !el("quiz").hidden || !el("brief").hidden || !el("done").hidden || !el("explain").hidden;
+}
+/* Redraw whatever screen this device is actually on, not always the day list. */
+function refreshView(){
+  if(working()) return;
+  if(!el("parent").hidden){ if(unlocked) parentArea(); return; }
+  home();
+}
+async function syncNow(){
+  if(working()) return;
+  const r=await pullState();
+  if(r==="adopted") refreshView();
+}
+
 load().then(async ()=>{
   paint(); home(); flushQueue();
-  const r=await pullState(); if(r==="adopted") home();
+  const r=await pullState(); if(r==="adopted") refreshView();
+  /* Watching from a laptop while he works on the iPad: keep it current on its
+     own, so the grown-up screen never needs refreshing by hand. Pauses when
+     the tab is in the background and while someone is mid-session here. */
+  setInterval(()=>{ if(document.visibilityState==="visible") syncNow(); },20000);
 });
-document.addEventListener("visibilitychange",async ()=>{
-  if(document.visibilityState!=="visible") return;
-  if(!el("quiz").hidden) return;                    // never yank the page out from under him
-  const r=await pullState(); if(r==="adopted") home();
+document.addEventListener("visibilitychange",()=>{
+  if(document.visibilityState==="visible") syncNow();
 });
 /* a device that booted with no connection catches up as soon as it has one */
-window.addEventListener("online",async ()=>{
-  const r=await pullState(); if(r==="adopted") home();
-});
+window.addEventListener("online",syncNow);
 </script>
