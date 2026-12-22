@@ -1966,6 +1966,9 @@ const SUBJECTS={
    Change these two lines if the sheet or the secret word ever changes. */
 const SHEET_URL="https://script.google.com/macros/s/AKfycbzGhM-bARmORBxyMmY_pY3U1IfHi1gYaq2N-rlWwBlGJq28FjlhzjimiyTvkuwRxQ/exec";
 const SHEET_KEY="morning2026";
+/* The shared record every visitor reads and writes. Same site, so no sign-in
+   and no third-party anything. The Google sheet above still gets the row log. */
+const STATE_URL="/api/state";
 
 const DEFAULTS={pin:"1234",mins:10,best:{maths:{},english:{}},sessions:[],errors:[],sheetUrl:SHEET_URL,sheetKey:SHEET_KEY,queue:[],remix:"shuffle",resume:null,reward:{money:2.5,mins:15,mode:"newday",payouts:[],goal:25,goalName:'a new game'}};
 let DB=JSON.parse(JSON.stringify(DEFAULTS));
@@ -2038,19 +2041,23 @@ async function save(stamp){
   }catch(e){}
 }
 
-/* ---------- keeping every device in step ---------- */
+/* ---------- one shared record, read by whoever opens the site ---------- */
 let pushT=null;
+/* Nothing is sent until we have looked at the shared record once. Without this
+   a freshly opened device would save its empty self over everybody's work. */
+let PULLED=false;
+
 function schedulePush(){
-  if(!DB.sheetUrl) return;
+  if(!PULLED) return;
   clearTimeout(pushT);
-  pushT=setTimeout(pushState,4000);          // wait for the flurry to settle
+  pushT=setTimeout(()=>pushState(),4000);    // wait for the flurry to settle
 }
 
 function stateBlob(){
   const keep={best:DB.best,sessions:DB.sessions.slice(-120),errors:DB.errors.slice(-200),
               reward:DB.reward,remix:DB.remix,mins:DB.mins,resume:DB.resume,updated:DB.updated};
   let j=JSON.stringify(keep);
-  while(j.length>44000 && keep.errors.length>20){          // the sheet cell has a limit
+  while(j.length>400000 && keep.errors.length>20){
     keep.errors=keep.errors.slice(Math.ceil(keep.errors.length/4));
     keep.sessions=keep.sessions.slice(Math.ceil(keep.sessions.length/6));
     j=JSON.stringify(keep);
@@ -2058,23 +2065,25 @@ function stateBlob(){
   return j;
 }
 
-async function pushState(){
-  if(!DB.sheetUrl) return;
+/* returns: saved | stale | error */
+async function pushState(force){
   try{
-    await fetch(DB.sheetUrl,{method:"POST",mode:"no-cors",
-      headers:{"Content-Type":"text/plain;charset=utf-8"},
-      body:JSON.stringify({key:DB.sheetKey||"",state:stateBlob(),updated:DB.updated||Date.now()})});
-  }catch(e){}
+    const res=await fetch(STATE_URL,{method:"POST",
+      headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({state:stateBlob(),updated:DB.updated||Date.now(),force:!!force})});
+    let j=null; try{ j=await res.json(); }catch(e){}
+    if(j&&j.ok) return "saved";
+    if(j&&j.stale) return "stale";
+    return "error";
+  }catch(e){ return "error"; }
 }
 
 /* returns: adopted | local-newer | none | error */
 async function pullState(){
-  if(!DB.sheetUrl) return "none";
   try{
-    const u=DB.sheetUrl+(DB.sheetUrl.indexOf("?")<0?"?":"&")+
-            "action=state&key="+encodeURIComponent(DB.sheetKey||"");
-    const res=await fetch(u,{method:"GET",redirect:"follow"});
+    const res=await fetch(STATE_URL+"?cb="+Date.now(),{method:"GET",cache:"no-store"});
     const j=await res.json();
+    PULLED=true;                                  // we now know what is out there
     if(!j||!j.ok||!j.state) return "none";
     if(!(j.updated>(DB.updated||0))) return "local-newer";
     const remote=JSON.parse(j.state);
@@ -2820,12 +2829,11 @@ function parentArea(){
 
     <div class="hr"></div>
     <h3>Across his devices</h3>
-    <p class="sub">His progress is saved into the sheet, so a phone, tablet and laptop all show the same thing. The most recently used device wins.</p>
-    <p class="sub">${DB.sheetUrl===SHEET_URL?"Connected automatically — nothing to set up on a new device. ":""}${
-      DB.updated?`Last saved ${new Date(DB.updated).toLocaleString("en-GB")}`:"Not saved yet."}</p>
+    <p class="sub">There is one record, kept on the site itself. Any phone, tablet or laptop that opens the page picks it up — nothing to set up, nothing to sign into. It refreshes when the page is opened and again whenever you come back to the tab.</p>
+    <p class="sub">${DB.updated?`Last saved ${new Date(DB.updated).toLocaleString("en-GB")}`:"Nothing saved yet."}</p>
     <div class="actions">
-      <button class="btn sm" id="syncDown">Get the latest from the sheet</button>
-      <button class="btn ghost sm" id="syncUp">Save this device to the sheet</button>
+      <button class="btn sm" id="syncDown">Get the latest</button>
+      <button class="btn ghost sm" id="syncUp">Save this device over it</button>
     </div>
     <div id="syncMsg"></div>
 
@@ -2909,15 +2917,19 @@ function parentArea(){
     el("syncMsg").innerHTML=`<div class="msg yes"><b>Checking…</b></div>`;
     const r=await pullState();
     el("syncMsg").innerHTML =
-      r==="adopted"     ? `<div class="msg yes"><b>Updated</b>This device now matches the sheet.</div>` :
-      r==="local-newer" ? `<div class="msg yes"><b>Already up to date</b>This device is the newest.</div>` :
-      r==="none"        ? `<div class="msg no"><b>Nothing saved yet</b>Press "Save this device to the sheet" first.</div>` :
-                          `<div class="msg no"><b>Could not reach the sheet</b>Check the URL and that the script is deployed as a new version.</div>`;
+      r==="adopted"     ? `<div class="msg yes"><b>Updated</b>This device now matches the shared record.</div>` :
+      r==="local-newer" ? `<div class="msg yes"><b>Already up to date</b>This device holds the newest work.</div>` :
+      r==="none"        ? `<div class="msg no"><b>Nothing saved yet</b>Finish a session, or press "Save this device over it".</div>` :
+                          `<div class="msg no"><b>Could not reach it</b>Check the connection and try again in a moment.</div>`;
     if(r==="adopted") setTimeout(parentArea,1400);
   };
   el("syncUp").onclick=async()=>{
-    DB.updated=Date.now(); await pushState(); await save(false);
-    el("syncMsg").innerHTML=`<div class="msg yes"><b>Saved</b>Open the app on the other device and press "Get the latest from the sheet".</div>`;
+    el("syncMsg").innerHTML=`<div class="msg yes"><b>Saving…</b></div>`;
+    DB.updated=Date.now(); await save(false);
+    const r=await pushState(true);                 // deliberate overwrite, so force it
+    el("syncMsg").innerHTML = r==="saved"
+      ? `<div class="msg yes"><b>Saved</b>Every other device picks this up the next time it opens the page.</div>`
+      : `<div class="msg no"><b>Not saved</b>No connection to the site. It will go up on its own once there is one.</div>`;
   };
   document.querySelectorAll("#rwDaily button").forEach(b=>b.onclick=()=>{
     document.querySelectorAll("#rwDaily button").forEach(x=>x.classList.remove("on"));
@@ -3189,11 +3201,15 @@ document.querySelectorAll("#topNav button").forEach(b=>b.onclick=async()=>{
 window.addEventListener("online",()=>flushQueue());
 load().then(async ()=>{
   paint(); home(); flushQueue();
-  if(DB.sheetUrl){ const r=await pullState(); if(r==="adopted") home(); }
+  const r=await pullState(); if(r==="adopted") home();
 });
 document.addEventListener("visibilitychange",async ()=>{
-  if(document.visibilityState!=="visible"||!DB.sheetUrl) return;
+  if(document.visibilityState!=="visible") return;
   if(!el("quiz").hidden) return;                    // never yank the page out from under him
+  const r=await pullState(); if(r==="adopted") home();
+});
+/* a device that booted with no connection catches up as soon as it has one */
+window.addEventListener("online",async ()=>{
   const r=await pullState(); if(r==="adopted") home();
 });
 </script>
